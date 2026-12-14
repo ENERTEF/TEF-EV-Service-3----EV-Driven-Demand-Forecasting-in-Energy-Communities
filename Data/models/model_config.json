@@ -2,7 +2,7 @@
  "service_id": "enertef-tef-ev-service-3",
  "service": "EnerTEF TEF-EV Service 3 \u2014 EV-Driven Demand Forecasting in Energy Communities",
  "model_version": "1.0.0",
- "trained_at": "2026-10-25",
+ "trained_at": "2026-12-14",
  "algorithm": "xgboost",
  "params": {
   "objective": "reg:squarederror",

@@ -235,6 +235,11 @@
   "model_mae": 0.3647851089701777,
   "seasonal_naive_mae": 0.5928781302083334
  },
+ "zero_shot_service_model": {
+  "household_total_nmae_pct": 129.99148965045927,
+  "same_slot_4w_nmae_pct": 66.59659787261317,
+  "coverage_p10_p90_pct": 83.7037795992714
+ },
  "environment": {
   "python": "3.11.9",
   "numpy": "1.26.4",

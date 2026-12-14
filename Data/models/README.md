@@ -25,26 +25,36 @@ P10/P90 bands come from out-of-sample residual quantiles stored in `model_config
 Service 3, EV-driven demand forecasting in energy communities (D2.2 §2.5.3); the service adds peaks,
 self-consumption indicators and smart-charging scenarios on top.
 
-| Field | Value |
+This repository holds **two variants of that design**, with the same features, parameters and band method; they
+differ only in their training data:
+
+| Variant | Folder | Trained on | Use |
+|---|---|---|---|
+| **Service model** | package root | four real Irish homes (the Dingle pilot) | the service's forecasts |
+| **Reference model on simulated homes** | `simulated_homes/` | 100 simulated US homes (NREL), base/EV split known exactly | a reproducible reference for the method: tested on 100 homes it did not see; rebuilt end to end by one notebook from data it downloads itself |
+
+The rest of this card describes the service model unless a section names the reference model.
+
+| Field | Service model |
 |---|---|
 | Algorithm | XGBoost, 2 regressors (base, EV), squared-error objective: `{"objective": "reg:squarederror", "tree_method": "hist", "n_estimators": 300, "max_depth": 4, "learning_rate": 0.05, "min_child_weight": 40, "subsample": 0.85, "random_state": 42}`. Chosen by the bake-off below |
 | Target | expected kWh per 30-min slot (base load, EV charging) |
 | Features | 30 (base model), 28 (EV model: no day-of-year) |
 | Training window | base load 2019-01-01 → 2022-02-01; EV 2021-02-01 → 2022-02-01; 150,000 + 150,000 rows |
-| Version | 1.0.0 (2026-10-25) |
+| Version | 1.0.0 (2026-12-14) |
 
-### Features (order matters; `model_config.json` lists each model's order)
+### Features (order matters: `model_config.json` lists each model's order)
 
-Missing values are -999. A row is one issue time × one target half-hour.
+Missing values are -999. A row is one home × one issue time × one target half-hour.
 
 | Feature | Meaning |
 |---|---|
 | `lead_h` | hours from the issue time to the end of the target half-hour (0.5–24) |
-| `slot_sin` | time of day of the target slot, Irish local time (sine) |
+| `slot_sin` | time of day of the target slot, local time (sine) |
 | `slot_cos` | time of day (cosine) |
 | `dow` | day of week of the target slot (Monday 0) |
 | `is_weekend` | 1 on Saturday / Sunday |
-| `is_holiday` | 1 on an Irish public holiday |
+| `is_holiday` | 1 on a public holiday (Irish holidays for the service model) — *constant in the reference model’s data* |
 | `doy_sin` | day of year (sine; base model only) |
 | `doy_cos` | day of year (cosine; base model only) |
 | `base_lag_24h` | base load of the same slot one day earlier (kWh) |
@@ -61,31 +71,35 @@ Missing values are -999. A row is one issue time × one target half-hour.
 | `ev_kwh_day_28d` | EV kWh per day over the 28 days before the issue |
 | `ev_kwh_7d` | EV kWh over the last 7 days |
 | `hours_since_session` | hours since the last charging session ended (capped at 336) |
-| `km_since_session` | km driven since the last session ended |
+| `km_since_session` | km driven since the last session ended — *constant in the reference model’s data* |
 | `session_in_progress` | 1 if the car is plugged in at the issue time |
 | `session_elapsed_h` | hours since that session started |
-| `price` | tariff at the target slot (€/kWh) |
-| `price_rel_day` | tariff relative to that day's mean |
-| `temperature_c` | air temperature at the target slot (°C) |
-| `heating_degree_h` | max(15.5 − temperature, 0) |
-| `cloud_cover_pct` | cloud cover at the target slot (%) |
+| `price` | tariff at the target slot (€/kWh) — *constant in the reference model’s data* |
+| `price_rel_day` | tariff relative to that day's mean — *constant in the reference model’s data* |
+| `temperature_c` | air temperature at the target slot (°C) — *constant in the reference model’s data* |
+| `heating_degree_h` | max(15.5 − temperature, 0) — *constant in the reference model’s data* |
+| `cloud_cover_pct` | cloud cover at the target slot (%) — *constant in the reference model’s data* |
 
 ## Repository contents
 
 | File | Content |
 |---|---|
-| `demand_base.json`, `demand_ev.json` | the two XGBoost models (XGBoost JSON) |
+| `demand_base.json`, `demand_ev.json` | the service model: two XGBoost models (XGBoost JSON) |
 | `model_config.json` | feature order per model, band table (residual quantiles by series × level × lead block × prediction size × resolution), rules, training windows, data fingerprint, library versions |
-| `example.py` | short script: loads the sample data and runs the models (see *Installation and inference*) |
-| `example_features.csv` | small open sample data set (see *Inputs and data*) |
+| `example.py` | short script: runs both variants on their samples (see *Installation and inference*) |
+| `example_features.csv` | the service model's sample: Dingle rows (see *Inputs and data*) |
 | `requirements.txt` | the pinned environment in which the models run |
-| `metrics.json` | walk-forward evaluation, acceptance targets, scenarios |
+| `metrics.json` | walk-forward evaluation, acceptance targets, scenarios, the sample's numbers |
 | `benchmark.json` | algorithm bake-off: per-seed results, rule, verdicts |
-| `LICENSE` | MIT licence of the models and code (the sample data keeps its own licence, below) |
+| `LICENSE` | MIT licence of the models and code (the data keeps its own licence, below) |
+| `simulated_homes/demand_base.json`, `simulated_homes/demand_ev.json` | the reference model on simulated homes (XGBoost JSON) |
+| `simulated_homes/model_config.json` | its feature order, band table, training and test windows, the features constant in its data |
+| `simulated_homes/metrics.json` | its hold-out accuracy, band coverage, its sample's numbers, and the service model's zero-shot result on the same homes |
+| `simulated_homes/example_features.csv` | its sample: two simulated homes it did not see |
 
 ## Inputs and data
 
-### Training data (open, CC BY 4.0, not included)
+### Training data of the service model (open, CC BY 4.0, not included)
 
 **Residential energy dataset with electric vehicles, PV generation and tariff variability in Ireland**: 30-min
 import, export, PV, battery and tariff, plus annotated home-charging sessions and journeys of four "ambassador"
@@ -98,22 +112,38 @@ Avgoloupis, D. et al. Residential Energy Dataset with Electric Vehicles, Photovo
 
 **Openly available on figshare under CC BY 4.0 ([doi:10.6084/m9.figshare.30294478.v7](https://doi.org/10.6084/m9.figshare.30294478.v7)), not bundled here.** Household identifiers are pseudonymous; do not attempt re-identification.
 
-### Sample data (open): `example_features.csv`
+### Sample of the service model: `example_features.csv`
 
-384 ready-made feature rows of 2 simulated households from NREL's *Uncoordinated
-PEV charging profiles* (200 US Midwest homes, 10-min load and EV-charging profiles, **CC BY 4.0**; Muratori, NREL,
-[data.nlr.gov/submissions/69](https://data.nlr.gov/submissions/69)), aggregated to 30 min and put in this model's input
-schema by `EV_Demand_External_Validation.ipynb` of the project repository. Timestamps are removed.
+359 ready-made feature rows of the four pilot homes (id01, id02, id03, id04) for two forecasts issued
+at 00:00 UTC in January 2022 (every lead up to 24 h), built from the Dingle dataset (CC BY 4.0, attribution above)
+by the model notebook's feature code. Timestamps are removed; the home ids are the dataset's pseudonymous ids.
+None of the feature values is missing.
 
 | Column | Meaning |
 |---|---|
-| `sample_home` | pseudonymous id of the simulated household |
-| the features | as above; tariff, weather and driving distance do not exist in the source and are -999 (missing) |
+| `sample_home` | pseudonymous id of the household |
+| the features | as above |
 | `base_kwh`, `ev_kwh`, `total_kwh` | the actual base load, EV charging and total of the target half-hour |
 | `seasonal_naive_kwh` | the same slot one week earlier (the no-model reference) |
 
-The sample is **out of domain**: simulated US homes, no tariff, weather or driving data. It shows how to load and
-run the models, not how accurate they are (see *How good is it?*).
+**These rows come from the training period**: the model is trained on all the data, up to the end of the dataset.
+The example's errors on them are in-sample. They show the model on realistic inputs, not how accurate it is: for
+that, see the walk-forward evaluation (*Evaluation*).
+
+### The reference model on simulated homes: data and sample
+
+NREL's *Uncoordinated PEV charging profiles* (Muratori, NREL, submission 69, **CC BY 4.0**): 200 households drawn
+from the 2009 RECS survey for the US Midwest, with 10-minute household demand and the Level-2 (6.6 kW) charging of
+their 348 vehicles as separate series, for the simulated year 2010. Aggregated to 30 minutes; the household profile
+is base load and the charging profile is the EV series, so the split is known exactly. The homes are split at random
+into 100 for training and 100 for testing. The data has no tariff, weather, PV,
+holidays or driving distances, so 7 features are constant in its training data and unused (marked
+above); continuous charging blocks stand in for plug-in sessions.
+
+Its sample, `simulated_homes/example_features.csv`: 384 rows of
+2 test homes (nrel_004, nrel_005) that it did not see,
+four forecasts issued at 00:00 in October–December, same columns. It is in domain, so its errors are real hold-out
+errors, of a small sample.
 
 ## Installation and inference
 
@@ -137,20 +167,29 @@ pip install -r requirements.txt
 python example.py
 ```
 
-It prints the first rows (actual, expected, P10, P90) and the error against seasonal-naive:
+It runs both variants on their samples and prints the first rows (actual, expected, P10, P90) and the error against
+seasonal-naive:
 
 ```
+Service model (four Dingle homes), rows from its training period: in-sample
 sample_home  lead_h  total_kwh  expected  p10  p90
-   nrel_004     0.5       0.25      1.63 0.00 3.71
-   nrel_004     1.0       0.13      1.42 0.39 2.71
-   nrel_004     1.5       0.13      1.50 0.00 3.58
-   nrel_004     2.0       0.13      1.57 0.00 3.65
-   nrel_004     2.5       0.26      1.69 0.00 3.77
-   nrel_004     3.0       0.14      1.58 0.00 3.66
-   nrel_004     3.5       0.14      1.64 0.00 3.73
-   nrel_004     4.0       0.26      1.88 0.03 3.97
+       id01     0.5       1.40      0.91 0.14 1.79
+       id01     1.0       0.41      0.78 0.16 1.49
+       id01     1.5       0.42      0.60 0.17 1.05
+       id01     2.0       0.44      0.96 0.19 1.84
+       id01     2.5       1.28      0.75 0.14 1.47
+       id01     3.0       0.78      0.68 0.25 1.13
+n=359 | model MAE 0.584 kWh/30 min | seasonal-naive MAE 0.940 | P10-P90 coverage 84 %
 
-n=384 | model MAE 0.987 kWh/30 min | seasonal-naive MAE 0.593 | P10-P90 coverage 84 %
+Reference model on simulated homes, two homes it did not see: hold-out
+sample_home  lead_h  total_kwh  expected  p10  p90
+   nrel_004     0.5       0.25      0.34 0.16 0.53
+   nrel_004     1.0       0.13      0.39 0.06 0.79
+   nrel_004     1.5       0.13      0.38 0.05 0.78
+   nrel_004     2.0       0.13      0.34 0.15 0.53
+   nrel_004     2.5       0.26      0.31 0.12 0.49
+   nrel_004     3.0       0.14      0.32 0.13 0.51
+n=384 | model MAE 0.365 kWh/30 min | seasonal-naive MAE 0.593 | P10-P90 coverage 86 %
 ```
 
 ### Forecast your own homes
@@ -174,7 +213,8 @@ total = base + ev  # expected kWh per half-hour
 ```
 
 The band of a total is `total + offset`, with the offsets of its prediction-size bin in
-`config["bands"]["total|household|<lead block>|30"]` (see `example.py`).
+`config["bands"]["total|household|<lead block>|30"]` (see `example.py`). For the reference model, use the files in
+`simulated_homes/`.
 
 ## Evaluation
 
@@ -219,10 +259,10 @@ predictor.
 - **Household half-hours are close to the noise floor**, and the heaviest EV user (id02) gains least.
 - **The EV component** beats the references on RMSE but not on MAE: the model estimates the mean of a mostly-zero
   series, which MAE penalises.
-- **No demonstrated transfer of this model** beyond these four homes: on the open sample (simulated US homes, out of
-  domain) it is worse than seasonal-naive (example output above). `EV_Demand_External_Validation.ipynb` shows that
-  the *method*, refitted on 200 simulated homes, beats the 4-week mean at household and transformer scale, and that
-  this model, applied to them unchanged, does not. The refitted model is published as a reference model on simulated homes: [EnerTEF/EV-Service3-EV-Driven-Demand-Forecasting-NREL-Simulated-Homes](https://huggingface.co/EnerTEF/EV-Service3-EV-Driven-Demand-Forecasting-NREL-Simulated-Homes).
+- **No demonstrated transfer of this model** beyond these four homes: applied unchanged to the 100
+  simulated test homes, its household nMAE is 130 % against
+  67 % for the 4-week same-slot mean. The *method*, refitted on simulated homes, does
+  beat that reference there: the reference model below.
 
 ### Model selection — why XGBoost
 
@@ -233,28 +273,58 @@ best tie; a tie is decided in the order LightGBM, XGBoost, scikit-learn GBR (por
 
 | Algorithm | Community total RMSE (kWh/slot) [seed range] | Household EV RMSE | Interval score | Fit time per fold | Verdict |
 |---|---|---|---|---|---|
-| scikit-learn GBR | 2.157 [0.009] | 0.925 | 7.15 | 679 s | lowest RMSE |
-| XGBoost | 2.175 [0.037] | 0.923 | 7.20 | 7 s | selected by the tie-break; RMSE +0.9 % vs scikit-learn GBR; within seed noise |
-| LightGBM | 2.207 [0.029] | 0.936 | 7.20 | 6 s | RMSE +2.3 % vs scikit-learn GBR; outside seed noise |
+| scikit-learn GBR | 2.157 [0.009] | 0.925 | 7.15 | 559 s | lowest RMSE |
+| XGBoost | 2.175 [0.037] | 0.923 | 7.20 | 5 s | selected by the tie-break; RMSE +0.9 % vs scikit-learn GBR; within seed noise |
+| LightGBM | 2.207 [0.029] | 0.936 | 7.20 | 4 s | RMSE +2.3 % vs scikit-learn GBR; outside seed noise |
 
 **XGBoost is selected.** The data, not the algorithm, is the limit: the three are within about 2 %. Per-seed
-results: `benchmark.json`.
+results: `benchmark.json`. The reference model reuses this choice and these parameters unchanged.
+
+### The reference model on simulated homes: hold-out accuracy
+
+Protocol: trained on 100 simulated homes (issues Feb–Sep at 00, 06, 12 and 18 h); tested on the 100 other homes, Oct–Dec, issues 00:00 and 12:00, every lead 0.5–24 h, 30 min; bands from a twin model trained without the last 56 days before the cutoff. kWh per half-hour; the change columns are the change in error against each
+no-model reference (negative = lower error).
+
+**Household** (100 homes it did not see, each forecast on its own):
+
+| Series | MAE | RMSE | vs 4-week same-slot mean (MAE / RMSE) | vs 28-day mean (MAE / RMSE) | vs seasonal-naive (MAE) | P10–P90 coverage |
+|---|---|---|---|---|---|---|
+| total | 0.512 | 0.841 | -10.0 % / -10.5 % | -8.8 % / -6.8 % | -24.0 % | 83.0 % |
+| base load | 0.221 | 0.340 | -11.2 % / -10.3 % | -11.6 % / -9.0 % | -27.0 % | 84.9 % |
+| EV | 0.417 | 0.769 | -1.2 % / -10.4 % | -6.7 % / -3.0 % | -6.2 % | 82.3 % |
+
+**Group of 100 homes** (the sum, as a transformer or community would see it):
+
+| Series | MAE | RMSE | vs 4-week same-slot mean (MAE / RMSE) | vs 28-day mean (MAE / RMSE) | vs seasonal-naive (MAE) | P10–P90 coverage |
+|---|---|---|---|---|---|---|
+| total | 8.738 | 11.447 | -9.0 % / -9.0 % | -68.1 % / -64.3 % | -25.4 % | 88.0 % |
+| base load | 5.395 | 6.840 | -9.7 % / -8.4 % | -59.7 % / -56.7 % | -18.0 % | 90.9 % |
+| EV | 6.674 | 9.029 | -5.8 % / -6.6 % | -58.3 % / -52.2 % | -26.3 % | 78.7 % |
+
+- **Against the strongest no-model reference (the 28-day mean):** the household total error changes by -8.8 % in MAE and -6.8 % in RMSE.
+- **It is a reference, not a better forecaster:** it cannot respond to tariffs, weather, holidays or driving, which its
+  data lacks, and it is not expected to transfer to real homes without refitting.
+- **Bands** (nominal 80 %): P10–P90 coverage of the total is 83.0 % for a household
+  and 88.0 % for the group; its community bands are calibrated on sums of
+  100 homes only.
 
 ## Reproduce the workflow
 
-The models, the bake-off and this card are produced by `EV_Demand_Forecasting_Model.ipynb` in the project
-repository ([TEF-EV-Service-3----EV-Driven-Demand-Forecasting-in-Energy-Communities](https://github.com/ENERTEF/TEF-EV-Service-3----EV-Driven-Demand-Forecasting-in-Energy-Communities));
-`EV_Demand_Analysis.ipynb` holds the analysis behind the service and `EV_Demand_External_Validation.ipynb` the
-validation on open data and this sample. The first two need the Dingle data (on figshare, above); the validation notebook
-downloads its open data itself. Use Python 3.11 and the repository's pinned `requirements.txt`; the model notebook runs in about
-80 minutes (the scikit-learn bake-off fits).
+The service model, the bake-off, its sample and this card are produced by `EV_Demand_Forecasting_Model.ipynb` in the
+project repository ([TEF-EV-Service-3----EV-Driven-Demand-Forecasting-in-Energy-Communities](https://github.com/ENERTEF/TEF-EV-Service-3----EV-Driven-Demand-Forecasting-in-Energy-Communities)); the reference
+model (`simulated_homes/`) by `EV_Demand_External_Validation.ipynb`, which downloads its open data itself;
+`EV_Demand_Analysis.ipynb` holds the analysis behind the service. The model and analysis notebooks need the Dingle
+data (on figshare, above). To rebuild everything, run the validation notebook, then the model notebook (this card
+quotes both). Use Python 3.11 and the repository's pinned `requirements.txt`; the model notebook runs in about 80
+minutes (the scikit-learn bake-off fits).
 
 ## Intended uses and limitations
 
 **Intended use:** research and demonstration of EV-aware demand forecasts for residential energy communities:
 expected demand with an uncertainty band, split into base load and EV charging, as input to peak management,
-self-consumption and smart-charging studies. **Not intended for:** billing, safety-critical or grid-operational
-control, or communities unlike the pilot's without re-validation.
+self-consumption and smart-charging studies; the reference model, for teaching, benchmarking and refitting the
+method from open data. **Not intended for:** billing, safety-critical or grid-operational control, or homes unlike
+the training homes without refitting and re-validation.
 
 - Four households only: household results are close to the noise floor and transformer-level accuracy is not shown
   on real data.
@@ -262,13 +332,16 @@ control, or communities unlike the pilot's without re-validation.
 - Peaks are under-forecast by construction (expected values).
 - Backtests use reanalysis weather as a perfect forecast; live use needs a weather forecast.
 - The EV model needs about nine months of history (six gave a clear over-forecast in the bake-off).
+- The reference model describes simulated US homes of 2010 with uncoordinated charging; it was trained on forecasts
+  issued in February–September and tested in October–December of one simulated year.
 
 ## License and project references
 
 Models and code: MIT (`LICENSE`). Part of the EnerTEF project ([huggingface.co/EnerTEF](https://huggingface.co/EnerTEF)),
 TEF-EV experimentation facility, Service 3 (EV-Driven Demand Forecasting in Energy Communities, D2.2 §2.5.3).
 Code and the full experiment: [TEF-EV-Service-3----EV-Driven-Demand-Forecasting-in-Energy-Communities](https://github.com/ENERTEF/TEF-EV-Service-3----EV-Driven-Demand-Forecasting-in-Energy-Communities). Data and attribution: the Dingle dataset
-(figshare, CC BY 4.0, see above); the sample, NREL submission 69 (CC BY 4.0); weather, Open-Meteo (CC BY 4.0).
+(figshare, CC BY 4.0, see above) for the service model and its sample; NREL submission 69 (CC BY 4.0) for the
+reference model and its sample; weather, Open-Meteo (CC BY 4.0).
 
 ## Citation
 

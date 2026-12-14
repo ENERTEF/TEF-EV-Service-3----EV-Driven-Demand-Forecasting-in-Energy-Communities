@@ -18,8 +18,8 @@ The models are trained and evaluated on four real Irish households (the ESB Netw
 rooftop PV, a home battery and a heat pump metered from mid-2021, and an EV with a 7.4 kW home charger) and validated on 200 simulated homes with EV
 charging (NREL). Inputs are the homes' 30-minute electricity streams, their EV charging-session and journey logs, the
 tariff, the calendar, and temperature and cloud cover. The same models are also trained on 100 of the simulated homes,
-where the base/EV split is known exactly, and published as a reference model on simulated homes (`Data/models_open/`) that the validation
-notebook rebuilds end to end from data it downloads itself.
+where the base/EV split is known exactly, and published in the same Hugging Face package as a reference model on simulated
+homes (`Data/models/simulated_homes/`) that the validation notebook rebuilds end to end from data it downloads itself.
 
 EV charging changes the demand of a community. In the analysis notebook, EV charging is 20–45 % of each home's demand,
 the mean daily community peak rises from 4.74 to 8.32 kWh per half-hour against 2019–2020, and the share of daily peaks
@@ -87,7 +87,7 @@ daylight half-hours (analysis notebook).
 |---|---|---|
 | *Residential Energy Dataset with Electric Vehicles, Photovoltaic Generation and Tariff Variability in Ireland* (Scientific Data 13:834, 2026, [doi:10.1038/s41597-026-07186-3](https://doi.org/10.1038/s41597-026-07186-3)) | Training, evaluation and analysis: four real households | Open, CC BY 4.0, on figshare ([doi:10.6084/m9.figshare.30294478.v7](https://doi.org/10.6084/m9.figshare.30294478.v7)); not bundled here (§7) |
 | Open-Meteo historical archive (ERA5 reanalysis, CC BY 4.0) | Hourly temperature and cloud cover at Dingle (52.14 °N, −10.27 °E), interpolated to 30 minutes | Downloaded on the first run, cached under `Data/weather-cache/` |
-| NREL submission 69, *Uncoordinated PEV charging profiles* (Muratori, 2017, [data.nlr.gov/submissions/69](https://data.nlr.gov/submissions/69), CC BY 4.0) | External validation, and the training data of the simulated-homes model (`Data/models_open/`): 200 simulated US Midwest homes and the Level-2 charging of their 348 vehicles | Downloaded and MD5-verified by the validation notebook into `Data/external/` |
+| NREL submission 69, *Uncoordinated PEV charging profiles* (Muratori, 2017, [data.nlr.gov/submissions/69](https://data.nlr.gov/submissions/69), CC BY 4.0) | External validation, and the training data of the reference model on simulated homes (`Data/models/simulated_homes/`): 200 simulated US Midwest homes and the Level-2 charging of their 348 vehicles | Downloaded and MD5-verified by the validation notebook into `Data/external/` |
 
 ## 3.2 Inputs read from the Dingle dataset
 
@@ -145,7 +145,7 @@ The model card in [`Data/models/README.md`](Data/models/README.md) defines each 
 | **Dingle data** | 4 homes, 2019-01-01 to 2022-02-02 (54,144 half-hours), 738 charging sessions (19,626 kWh) and 18,603 journeys from the mobility logs (February 2021 to January 2022); CSV |
 | **Resolution** | 30-minute streams; session and journey events; hourly weather interpolated to 30 minutes |
 | **Open validation data** | 200 simulated homes, 348 vehicles, 10-minute steps for 2010, aggregated to 30 minutes; Excel workbooks |
-| **Published models** | XGBoost JSON files, `model_config.json`, a small CSV sample (§6); the same for the simulated-homes model |
+| **Published models** | One Hugging Face package: XGBoost JSON files, `model_config.json` and a small CSV sample (§6) for the service model; the same in `simulated_homes/` for the reference model |
 
 ---
 
@@ -263,14 +263,15 @@ Longer horizons are not produced, and availability is not measured because nothi
 - three notebooks (analysis, model, external validation) and [`Technical Description.md`](Technical%20Description.md);
 - the Hugging Face package in `Data/models/`: the two XGBoost models (`demand_base.json`, `demand_ev.json`),
   `model_config.json`, `metrics.json`, `benchmark.json`, the model card, `example.py` with `example_features.csv`, a pinned
-  `requirements.txt` and the `LICENSE`;
-- the simulated-homes model in `Data/models_open/`, a second Hugging Face package with the same files except `benchmark.json`,
-  built by the validation notebook from open data only;
+  `requirements.txt` and the `LICENSE`; its folder `simulated_homes/` holds the reference model on simulated homes (its two
+  models, `model_config.json`, `metrics.json` and sample), built by the validation notebook from open data only;
 - the pinned root `requirements.txt`.
 
-`example.py` loads the models and ready-made feature rows of two simulated NREL homes and predicts their expected demand
-with a P10–P90 band. It does not build features from raw data. For the deployed models the sample is out of domain, so
-it shows how to run them, not how accurate they are; for the simulated-homes model the same homes are unseen but in domain.
+`example.py` runs both variants on their samples of ready-made feature rows and predicts the expected demand with a
+P10–P90 band; it does not build features from raw data. The service model's sample is 359 rows of the four Dingle homes,
+two forecasts issued in January 2022. The model is trained on all the data, so these rows are in-sample: they show how
+to run it, not how accurate it is (the walk-forward evaluation does that). The reference model's sample is two simulated
+NREL homes it did not see, so its errors there are hold-out errors.
 
 ## 6.2 Configuration, versioning and retraining
 
@@ -282,8 +283,9 @@ re-exports `Data/models/` (§9 of the notebook). Monitoring and drift detection 
 ## 6.3 Data protection
 
 The Dingle data is openly available on figshare (CC BY 4.0) but not bundled here: `Data/` is git-ignored except
-`Data/models/` and `Data/models_open/`. Its household identifiers are pseudonymous; do not attempt re-identification. The package in `Data/models/` holds the trained models, the band tables, aggregate label statistics
-and checksums, and an open NREL sample; it contains no Dingle records. `Data/models_open/` is built from open data only
+`Data/models/`. Its household identifiers are pseudonymous; do not attempt re-identification. The package in `Data/models/` holds the trained models, the band tables, aggregate label statistics
+and checksums, and its sample: 359 feature rows derived from the Dingle data (pseudonymous home ids, no timestamps), shared
+under the dataset's CC BY 4.0 licence with attribution. `simulated_homes/` is built from open data only
 (NREL submission 69, CC BY 4.0).
 
 ---
@@ -294,10 +296,9 @@ and checksums, and an open NREL sample; it contains no Dingle records. `Data/mod
 | ---- | ------- |
 | [`EV_Demand_Analysis.ipynb`](EV_Demand_Analysis.ipynb) | Analysis and research record: data quality and PV-logger outages, the session time zone, the EV series derived from the session logs, base load and EV charging, what the EVs did to demand (2019–2020 against the EV year), EV charging against local PV, the no-model references to beat |
 | [`EV_Demand_Forecasting_Model.ipynb`](EV_Demand_Forecasting_Model.ipynb) | The model: issue-time features → algorithm selection → walk-forward evaluation and acceptance targets → smart-charging scenarios → one forecast package → export and the Hugging Face package |
-| [`EV_Demand_External_Validation.ipynb`](EV_Demand_External_Validation.ipynb) | Validation on open data (200 simulated homes with EV charging, NREL): base/EV separation against the true split, transformer scale, the Dingle model zero-shot, the open sample of the package, and the simulated-homes model `Data/models_open/` — see [§7.1](#71-results-external-validation-and-known-limitations) |
+| [`EV_Demand_External_Validation.ipynb`](EV_Demand_External_Validation.ipynb) | Validation on open data (200 simulated homes with EV charging, NREL): base/EV separation against the true split, transformer scale, the Dingle model zero-shot, and the reference model on simulated homes in `Data/models/simulated_homes/` — see [§7.1](#71-results-external-validation-and-known-limitations) |
 | [`Technical Description.md`](Technical%20Description.md) | What was built, the algorithm selection and the results |
-| `Data/models/` | The Hugging Face package: the two XGBoost models (portable JSON), `model_config.json` (feature order, band table, rules, data fingerprint), model card, `example.py` + `example_features.csv` (a short run-the-models script and a small open sample), pinned `requirements.txt`, `LICENSE`, `metrics.json` and the algorithm bake-off `benchmark.json` — for Hugging Face as [`EnerTEF/EV-Service3-EV-Driven-Demand-Forecasting-in-Energy-Communities`](https://huggingface.co/EnerTEF/EV-Service3-EV-Driven-Demand-Forecasting-in-Energy-Communities) (upload is opt-in, `EV_Demand_Forecasting_Model.ipynb` §10) |
-| `Data/models_open/` | The reference model on simulated homes: the same two models trained on 100 simulated NREL homes, with its own `model_config.json`, `metrics.json`, model card, `example.py` + `example_features.csv` (two homes it did not see), pinned `requirements.txt` and `LICENSE` — for Hugging Face as `EnerTEF/EV-Service3-EV-Driven-Demand-Forecasting-NREL-Simulated-Homes` (upload is opt-in, `EV_Demand_External_Validation.ipynb` §8) |
+| `Data/models/` | The Hugging Face package: the two XGBoost models (portable JSON), `model_config.json` (feature order, band table, rules, data fingerprint), model card, `example.py` + `example_features.csv` (a short script that runs both variants, and a small Dingle sample), pinned `requirements.txt`, `LICENSE`, `metrics.json`, the algorithm bake-off `benchmark.json`, and in `simulated_homes/` the reference model on simulated homes (written by `EV_Demand_External_Validation.ipynb` §7) — for Hugging Face as [`EnerTEF/EV-Service3-EV-Driven-Demand-Forecasting-in-Energy-Communities`](https://huggingface.co/EnerTEF/EV-Service3-EV-Driven-Demand-Forecasting-in-Energy-Communities) (upload is opt-in, `EV_Demand_Forecasting_Model.ipynb` §10) |
 | `requirements.txt` | Python dependencies (pinned, see Quickstart) |
 
 **Data:** the model and analysis notebooks use the *Residential Energy Dataset with Electric Vehicles, Photovoltaic
@@ -310,7 +311,7 @@ into `Data/` (git-ignored; skip `RawData/`, which duplicates `EnergyStreams/`), 
 that folder. Hourly weather comes from the
 Open-Meteo historical archive (ERA5, CC BY 4.0), cached under `Data/weather-cache/`. The validation notebook needs
 none of the Dingle data: it downloads NREL submission 69 (CC BY 4.0, about 125 MB, MD5-verified) into
-`Data/external/` and builds `Data/models_open/` from it.
+`Data/external/` and builds `Data/models/simulated_homes/` from it.
 
 **What it forecasts.** Household and community electricity demand **split into household base load and EV
 charging**, for every lead from 30 minutes to 24 hours at 30- or 60-minute resolution, with P10/P90 bands, daily peaks,
@@ -331,7 +332,8 @@ newer XGBoost releases also load; the pins make the notebooks reproduce the publ
 JupyterLab's files exceed the 260-character path limit inside a repository with this long name: create the virtual
 environment at a short path (as above) or enable long paths. Runtime: the model notebook about 80 minutes (almost all
 of it the scikit-learn fits of the bake-off), the analysis notebook a few minutes, the validation notebook about five
-minutes on the first run.
+minutes on the first run. To rebuild the Hugging Face package, run the validation notebook first, then the model
+notebook (it writes the card and the example, which cover both variants).
 
 ## 7.1 Results, external validation and known limitations
 
@@ -344,7 +346,7 @@ minutes on the first run.
 | **Can the method separate base load from EV charging when the truth is known?** 200 simulated NREL homes (true split known), refitted on 100, tested on 100 others | Yes: household error against the 4-week mean −10.0 % (total, MAE), −11.2 % (base), −10.4 % (EV, RMSE). Labels derived from session logs and the meter, the Dingle way, cost the EV model nothing measurable (−0.1 % RMSE). |
 | **Does it hold at transformer and community scale?** Groups of 20, 50 and 100 of the unseen homes | The normalised error of total demand falls from 68 % (one home) to 18 % (20), 13 % (50) and 10 % (100); the lead over the 4-week mean holds at about 9–10 % RMSE at every size. |
 | **Does the Dingle model transfer?** Zero-shot on the 100 NREL homes | **No.** Household nMAE 130 % against 67 % for the 4-week mean (other country, decade and tariff; no weather or driving data). The method transfers when refitted; the Dingle model does not. |
-| **Is there a model anyone can rebuild?** The refitted models published as `Data/models_open/`, open data only | Yes, as a reference for simulated homes. On the 100 unseen homes the household total error is −8.8 % (MAE) and −6.8 % (RMSE) against the strongest reference, the 28-day mean. P10–P90 coverage is 83.0 % per household and 88.0 % for the 100-home group (too wide). On its sample, two of those homes, its MAE is 0.365 against 0.593 for seasonal-naive. It cannot use tariff, weather or driving data, which this data lacks. |
+| **Is there a model anyone can rebuild?** The refitted models published in `Data/models/simulated_homes/`, open data only | Yes, as a reference for simulated homes. On the 100 unseen homes the household total error is −8.8 % (MAE) and −6.8 % (RMSE) against the strongest reference, the 28-day mean. P10–P90 coverage is 83.0 % per household and 88.0 % for the 100-home group (too wide). On its sample, two of those homes, its MAE is 0.365 against 0.593 for seasonal-naive. It cannot use tariff, weather or driving data, which this data lacks. |
 | **What is smart charging worth?** All EV energy re-placed, observed tariff, 276 forecast windows | EV charging cost −26 % (cheapest slots) and −25 % (PV first), but the community peak **rises by about 34 %** in 87 % of windows: every home moves to the same cheap night slots (a rebound peak). |
 
 **Known limitations**

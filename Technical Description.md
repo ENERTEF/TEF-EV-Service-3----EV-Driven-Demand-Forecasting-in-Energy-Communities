@@ -25,8 +25,8 @@ Three self-contained notebooks implement the service; they depend only on `requi
 
 *   **`EV_Demand_External_Validation.ipynb`**: validation on open data (200 simulated homes with EV charging, NREL).
     It covers base/EV separation against the true split, transformer and community scale, the Dingle model zero-shot,
-    and the open sample of the package. It also publishes the refitted models as a reference model on
-    simulated homes (`Data/models_open/`) that anyone can rebuild.
+    It also adds the refitted models to the Hugging Face package as a reference model on simulated homes
+    (`Data/models/simulated_homes/`) that anyone can rebuild.
 
 Implemented AI Services
 -----------------------
@@ -92,9 +92,9 @@ both components:
 
 | Algorithm | Community total RMSE (kWh/slot), mean [seed range] | Household EV RMSE | Fit time per fold | Verdict |
 |---|---|---|---|---|
-| scikit-learn GBR | 2.157 [0.009] | 0.925 | about 11 min | lowest, tied with XGBoost |
-| **XGBoost** | 2.175 [0.037] | 0.923 | 7 s | **selected by the tie-break** (+0.9 %, within seed noise) |
-| LightGBM | 2.207 [0.029] | 0.936 | 6 s | outside seed noise (+2.3 %) |
+| scikit-learn GBR | 2.157 [0.009] | 0.925 | about 9 min | lowest, tied with XGBoost |
+| **XGBoost** | 2.175 [0.037] | 0.923 | 5 s | **selected by the tie-break** (+0.9 %, within seed noise) |
+| LightGBM | 2.207 [0.029] | 0.936 | 4 s | outside seed noise (+2.3 %) |
 
 The three are within about 2 % of each other: the data, not the library, is the limit. Per-seed results:
 `Data/models/benchmark.json`.
@@ -117,7 +117,7 @@ Data Sources
 *   **Open data:** NREL submission 69, *Uncoordinated PEV charging profiles* (Muratori, 2017,
     [data.nlr.gov/submissions/69](https://data.nlr.gov/submissions/69), CC BY 4.0). It has 200 simulated US Midwest
     households and the Level-2 charging of their 348 vehicles, in 10-minute steps for 2010. It is used for the
-    external validation and as the training data of the simulated-homes model.
+    external validation and as the training data of the reference model on simulated homes.
 
 Results (version 1.0)
 ---------------------
@@ -168,10 +168,10 @@ charging blocks stand in for sessions.
 *   **Transfer:** zero-shot, the published Dingle models reach 130 % household nMAE against 67 % for the 4-week mean.
     They do not transfer to other homes without refitting (other country, decade and tariff, and no weather or
     driving data).
-*   **Simulated-homes model:** the refitted models are exported to `Data/models_open/` with bands calibrated on the last
+*   **Reference model on simulated homes:** the refitted models are exported to `Data/models/simulated_homes/` with bands calibrated on the last
     8 weeks before their cutoff. On the unseen homes the household total error is −8.8 % (MAE) and −6.8 % (RMSE)
     against the strongest reference, the 28-day mean. P10–P90 coverage is 83.0 % per household and 88.0 % for the
-    100-home group (too wide). On the package's sample, two of those homes, the model's MAE is 0.365 against 0.593
+    100-home group (too wide). On its sample, two of those homes, the model's MAE is 0.365 against 0.593
     for seasonal-naive.
 
 Outputs (version 1.0)
@@ -180,19 +180,18 @@ Outputs (version 1.0)
 *   **The Hugging Face package in `Data/models/`:**
     *   the trained models `demand_base.json` and `demand_ev.json` (XGBoost JSON) and `model_config.json`;
     *   `metrics.json`, `benchmark.json`, the pinned `requirements.txt`, the `LICENSE` and the model card
-        (`README.md`).
+        (`README.md`);
+    *   in `simulated_homes/`, the reference model on simulated homes: its two models, `model_config.json`,
+        `metrics.json` and sample, built by `EV_Demand_External_Validation.ipynb` (§7) from NREL submission 69 only.
 
     It goes to Hugging Face as
     [`EnerTEF/EV-Service3-EV-Driven-Demand-Forecasting-in-Energy-Communities`](https://huggingface.co/EnerTEF/EV-Service3-EV-Driven-Demand-Forecasting-in-Energy-Communities);
     the upload is opt-in (`EV_Demand_Forecasting_Model.ipynb` §10). Following the EnerTEF upload guidelines, the
-    package also carries a short script, `example.py`. It runs the models on a small open sample,
-    `example_features.csv`: 384 feature rows of two NREL homes, CC BY 4.0, no timestamps. The sample is out
-    of domain: it shows how to run the models, not how accurate they are.
-
-*   **The simulated-homes model in `Data/models_open/`:** the same files without `benchmark.json`, built by
-    `EV_Demand_External_Validation.ipynb` (§7) from NREL submission 69 only, with the same sample, which is in domain
-    for these models. It goes to Hugging Face as `EnerTEF/EV-Service3-EV-Driven-Demand-Forecasting-NREL-Simulated-Homes`; the
-    upload is opt-in (§8 of that notebook).
+    package also carries a short script, `example.py`, which runs both variants on their samples. The service
+    model's `example_features.csv` holds 359 feature rows of the four Dingle homes (two forecasts issued in January
+    2022, CC BY 4.0, pseudonymous ids, no timestamps). They come from the training period, so they show how to run
+    the model, not how accurate it is. The reference model's sample is 384 rows of two NREL homes it did not see.
+    To rebuild the package, run the validation notebook first, then the model notebook, which writes the card.
 
 *   **The fingerprint in `model_config.json`:** checksums of the component series and of the features of fixed rows.
     The analysis and validation notebooks, and the SmartFlex service's tests, recompute them, so the copies of the

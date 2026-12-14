@@ -1,9 +1,8 @@
-# The Dingle dataset is on figshare (CC BY 4.0) but not bundled here: never commit it. Only the trained models (the Hugging Face packages) are published:
-# Data/models/ (the deployed model) and Data/models_open/ (the simulated-homes model, built from NREL submission 69).
+# The Dingle dataset is on figshare (CC BY 4.0) but not bundled here: never commit it. Only the trained models are published:
+# Data/models/ is the Hugging Face package (the deployed model, and in simulated_homes/ the reference model built from NREL submission 69).
 # Open data downloaded by the validation notebook (Data/external/) and the weather cache stay local too.
 Data/*
 !Data/models/
-!Data/models_open/
 outputs/
 .ipynb_checkpoints/
 __pycache__/
