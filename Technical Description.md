@@ -25,8 +25,8 @@ Three self-contained notebooks implement the service; they depend only on `requi
 
 *   **`EV_Demand_External_Validation.ipynb`**: validation on open data (200 simulated homes with EV charging, NREL).
     It covers base/EV separation against the true split, transformer and community scale, the Dingle model zero-shot,
-    and the open sample of the package. It also publishes the refitted models as an open-data twin
-    (`Data/models_open/`) that anyone can rebuild.
+    and the open sample of the package. It also publishes the refitted models as a reference model on
+    simulated homes (`Data/models_open/`) that anyone can rebuild.
 
 Implemented AI Services
 -----------------------
@@ -117,7 +117,7 @@ Data Sources
 *   **Open data:** NREL submission 69, *Uncoordinated PEV charging profiles* (Muratori, 2017,
     [data.nlr.gov/submissions/69](https://data.nlr.gov/submissions/69), CC BY 4.0). It has 200 simulated US Midwest
     households and the Level-2 charging of their 348 vehicles, in 10-minute steps for 2010. It is used for the
-    external validation and as the training data of the open-data twin.
+    external validation and as the training data of the simulated-homes model.
 
 Results (version 1.0)
 ---------------------
@@ -168,7 +168,7 @@ charging blocks stand in for sessions.
 *   **Transfer:** zero-shot, the published Dingle models reach 130 % household nMAE against 67 % for the 4-week mean.
     They do not transfer to other homes without refitting (other country, decade and tariff, and no weather or
     driving data).
-*   **Open-data twin:** the refitted models are exported to `Data/models_open/` with bands calibrated on the last
+*   **Simulated-homes model:** the refitted models are exported to `Data/models_open/` with bands calibrated on the last
     8 weeks before their cutoff. On the unseen homes the household total error is −8.8 % (MAE) and −6.8 % (RMSE)
     against the strongest reference, the 28-day mean. P10–P90 coverage is 83.0 % per household and 88.0 % for the
     100-home group (too wide). On the package's sample, two of those homes, the model's MAE is 0.365 against 0.593
@@ -189,7 +189,7 @@ Outputs (version 1.0)
     `example_features.csv`: 384 feature rows of two NREL homes, CC BY 4.0, no timestamps. The sample is out
     of domain: it shows how to run the models, not how accurate they are.
 
-*   **The open-data twin in `Data/models_open/`:** the same files without `benchmark.json`, built by
+*   **The simulated-homes model in `Data/models_open/`:** the same files without `benchmark.json`, built by
     `EV_Demand_External_Validation.ipynb` (§7) from NREL submission 69 only, with the same sample, which is in domain
     for these models. It goes to Hugging Face as `EnerTEF/EV-Service3-EV-Driven-Demand-Forecasting-NREL-Simulated-Homes`; the
     upload is opt-in (§8 of that notebook).

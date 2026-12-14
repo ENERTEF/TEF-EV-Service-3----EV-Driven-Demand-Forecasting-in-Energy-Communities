@@ -222,7 +222,7 @@ predictor.
 - **No demonstrated transfer of this model** beyond these four homes: on the open sample (simulated US homes, out of
   domain) it is worse than seasonal-naive (example output above). `EV_Demand_External_Validation.ipynb` shows that
   the *method*, refitted on 200 simulated homes, beats the 4-week mean at household and transformer scale, and that
-  this model, applied to them unchanged, does not.
+  this model, applied to them unchanged, does not. The refitted model is published as a reference model on simulated homes: [EnerTEF/EV-Service3-EV-Driven-Demand-Forecasting-NREL-Simulated-Homes](https://huggingface.co/EnerTEF/EV-Service3-EV-Driven-Demand-Forecasting-NREL-Simulated-Homes).
 
 ### Model selection — why XGBoost
 

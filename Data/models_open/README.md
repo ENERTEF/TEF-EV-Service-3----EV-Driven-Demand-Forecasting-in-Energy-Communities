@@ -11,11 +11,11 @@ tags:
 - demand-forecasting
 - probabilistic-forecasting
 - energy-communities
-- open-data
+- simulated-data
 - enertef
 ---
 
-# Service 3 — EV-driven household demand, open-data model (simulated US homes, NREL)
+# Service 3 — EV-driven household demand, reference model on simulated homes (NREL)
 
 ## Model description
 
@@ -24,10 +24,10 @@ base load and EV charging**: the expected kWh of each half-hour, for every lead 
 features known at the forecast's issue time. Total demand is base + EV and a group of homes is the sum of its homes;
 P10/P90 bands come from out-of-sample residual quantiles stored in `model_config.json`.
 
-This is the **open-data twin** of the EnerTEF TEF-EV Service 3 model (EV-driven demand forecasting in energy
-communities, D2.2 §2.5.3). The service's deployed model is trained on four real Irish homes (the Dingle dataset). This one has the same features,
-parameters and band method but is trained on simulated homes whose base/EV split is known exactly, is tested on 100
-unseen homes, and is rebuilt end to end by one notebook from data it downloads itself; its sample is in domain.
+A **reference model on simulated homes** for EnerTEF TEF-EV Service 3 (EV-driven demand forecasting in energy
+communities, D2.2 §2.5.3). It is trained on simulated homes whose base/EV split is known exactly, so its separation of EV charging from base load is checked against the truth; it is tested on 100 unseen homes, is rebuilt end to end by one notebook from data it downloads itself, and its sample is in domain.
+It is a reference, not a better forecaster: the simulated data has no tariff, weather or driving, so 7 of its features are constant and unused (below).
+The service's model, with the same features, parameters and band method, trained on four real Irish homes (the Dingle dataset), is [EnerTEF/EV-Service3-EV-Driven-Demand-Forecasting-in-Energy-Communities](https://huggingface.co/EnerTEF/EV-Service3-EV-Driven-Demand-Forecasting-in-Energy-Communities).
 
 | Field | Value |
 |---|---|

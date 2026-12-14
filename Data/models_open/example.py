@@ -1,4 +1,4 @@
-"""Run the Service 3 open-data demand models on the bundled sample.
+"""Run the Service 3 simulated-homes demand models on the bundled sample.
 
     pip install -r requirements.txt
     python example.py

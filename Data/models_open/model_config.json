@@ -1,6 +1,6 @@
 {
  "service_id": "enertef-tef-ev-service-3",
- "service": "EnerTEF TEF-EV Service 3 \u2014 EV-Driven Demand Forecasting in Energy Communities (open-data model)",
+ "service": "EnerTEF TEF-EV Service 3 \u2014 EV-Driven Demand Forecasting in Energy Communities (reference model on simulated homes)",
  "model_version": "1.0.0",
  "trained_at": "2026-11-19",
  "algorithm": "xgboost",
