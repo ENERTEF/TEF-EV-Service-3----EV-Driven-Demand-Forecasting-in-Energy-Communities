@@ -1,780 +1,383 @@
 # EV-Driven Demand Forecasting in Energy Communities
 
 **Service:** EV-Driven Demand Forecasting in Energy Communities  
-**Service ID:** Service2  
+**Service ID:** Service3  
 **Version:** 1.0  
-**Service Provider:**  
-**Document Type:** Technical Manual & Service Specification  
+**Document Type:** Technical Manual
 
 ---
 
 # Overview
 
-The **EV-Driven Demand Forecasting in Energy Communities** service provides electricity demand predictions for residential energy communities with significant **electric vehicle (EV) adoption**.
+This repository builds, evaluates and publishes models that forecast the electricity demand of EV-owning households
+and of their community, **split into household base load and EV charging**, for every lead from 30 minutes to 24 hours
+at 30- or 60-minute resolution. A forecast comes with a P10/P90 band, the expected daily peak (and a P90 peak),
+self-consumption, import and export indicators, and smart-charging scenarios.
 
-The service integrates:
+The models are trained and evaluated on four real Irish households (the ESB Networks Dingle Electrification Project:
+rooftop PV, a home battery and a heat pump metered from mid-2021, and an EV with a 7.4 kW home charger) and validated on 200 simulated homes with EV
+charging (NREL). Inputs are the homes' 30-minute electricity streams, their EV charging-session and journey logs, the
+tariff, the calendar, and temperature and cloud cover. The same models are also trained on 100 of the simulated homes,
+where the base/EV split is known exactly, and published as an open-data twin (`Data/models_open/`) that the validation
+notebook rebuilds end to end from data it downloads itself.
 
-- smart meter consumption data
-- EV charging behavior and session records
-- household consumption profiles
-- weather forecasts
-- electricity tariffs
-- local renewable generation context
+EV charging changes the demand of a community. In the analysis notebook, EV charging is 20–45 % of each home's demand,
+the mean daily community peak rises from 4.74 to 8.32 kWh per half-hour against 2019–2020, and the share of daily peaks
+in the cheap night band (00:00–08:00 UTC) rises from 9 % to 59 %. This is why the forecast separates base load from EV
+charging.
 
-It produces **aggregate and disaggregated demand forecasts** across multiple forecast horizons.
-
-The rapid growth of EV adoption introduces substantial uncertainty into local electricity demand profiles. Traditional forecasting methods often fail to capture the dynamic and context-dependent nature of EV charging behavior, which may vary according to:
-
-- user behavior patterns
-- tariff incentives
-- weather conditions
-- renewable generation availability
-- time-of-day and calendar effects
-
-Accurate EV-aware demand forecasts are critical for:
-
-- infrastructure planning
-- demand-side management
-- peak load mitigation
-- flexibility market participation
-- smart charging orchestration
-- self-consumption optimization
-
-This service enables energy communities, DSOs, aggregators, and energy managers to:
-
-- maximize self-consumption of local renewable generation
-- reduce network peak loads
-- coordinate EV flexibility
-- avoid grid reinforcements or transformer overloading
-- align EV charging with local renewable production
+**What this repository is not:** a running service. It contains three notebooks, the exported models (a Hugging Face
+package) and a technical description. There is no API, scheduler or container; see [§7.2](#72-what-version-10-does-not-do).
 
 ---
 
-# 1. Business Context & Definitions
+# 1. Context & Definitions
 
-| Term | Definition |
+| Term | Definition (as used in this repository) |
 |---|---|
-| **Energy Community** | A group of residential or commercial consumers with shared infrastructure, local renewable generation, and coordinated energy management strategies |
-| **Aggregate Demand** | Total electricity consumption across all participants over a specified period, including household base load and EV charging load |
-| **Disaggregated Demand** | Breakdown of total demand into components such as household base load, EV charging load, and other flexible loads |
-| **EV Charging Session** | A discrete event during which an EV draws energy from a charging point |
-| **Timestamp** | Date and time associated with measurements or forecasts, typically aligned to 15-minute intervals |
-| **Forecast Horizon** | Time window ahead for which demand is predicted |
-| **Resolution / Granularity** | Temporal and spatial resolution of the forecasts |
-| **Self-Consumption Rate** | Percentage of locally generated renewable energy consumed within the community rather than exported |
-| **Peak Load** | Maximum instantaneous demand on the network during a specified period |
-| **Smart Charging** | Coordinated control of EV charging to align with renewable generation, price signals, or grid conditions |
+| **Energy Community** | A group of consumers that is forecast together. Here, the four Dingle homes; community demand is the sum of the homes' demand |
+| **Base load** | A home's electricity demand without EV charging: `base = load − EV` |
+| **EV charging load** | The EV's share of a home's demand. There is no EV sub-meter: the series is derived from the charging-session logs and the meter (§3.3) |
+| **Aggregate (community) demand** | Total demand of the four homes: base load plus EV charging |
+| **Disaggregated demand** | The split of demand into base load and EV charging. A home's heat pump is part of its base load |
+| **EV Charging Session** | A charging event from the session log, with plug-in time, unplug time, active charging time and energy delivered |
+| **Slot / timestamp** | One 30-minute interval on a regular UTC grid. Energy values are kWh per slot |
+| **Issue time** | The moment a forecast is made. Only information before it is used |
+| **Lead / Forecast horizon** | Time from the issue time to the end of the target slot: 0.5 h to 24 h |
+| **Resolution** | Time step of the forecast: 30 or 60 minutes |
+| **Self-Consumption Rate** | Share of PV energy consumed rather than exported. Here each home's PV is netted against that home's own demand, slot by slot |
+| **Daily peak** | The largest half-hour demand (kWh per slot) of a UTC day |
+| **Smart-charging scenario** | A what-if: a window's expected EV energy re-placed into other slots (§4). It does not control any charger |
+
+## 1.1 Intended users
+
+The forecasts are decision-support inputs for energy community managers, aggregators and distribution system operators,
+for example to see when an evening or night peak is likely and what a smart-charging strategy would do to cost and
+peak. This repository stops at the forecast and the scenario comparison: it does not control chargers, optimise
+schedules, trade in markets or run grid operations. Those remain with the relevant stakeholders.
 
 ---
 
-## 1.1 DSO, Aggregator, and Energy Community Manager Context
+# 2. Scope of Version 1.0
 
-This service is designed for:
+**What is forecast.** The expected energy (kWh per 30-minute slot) of each home's base load and EV charging. Total demand
+is their sum and a community is the sum of its homes, so the parts always add up.
 
-- **Distribution System Operators (DSOs)**
-- **Aggregators / system operators**
-- **Energy community managers**
+**Horizons and resolution.** Every lead from 0.5 h to 24 h from any issue time, at 30- or 60-minute resolution.
 
-These stakeholders require accurate demand forecasts to:
+**Levels.** One household, or the community of the four homes.
 
-- balance supply and demand
-- coordinate distributed energy resources
-- optimize grid operations
-- anticipate EV-driven demand growth
-- support operational and planning decisions
+**Scenarios.** `baseline`, `smart_tariff` (EV energy re-placed into the cheapest slots) and `pv_aligned` (first into slots
+with forecast PV surplus), with a participation share and three tariffs: `observed`, `flat` and `two_band`.
 
-### DSO Use Cases
+**Inputs.** 30-minute grid import, export, PV and battery flows and the tariff of each home, its EV session and journey
+logs, the calendar (Irish local time and Irish public holidays), and temperature and cloud cover. The EV–PV interaction
+enters through the self-consumption indicators and the `pv_aligned` scenario. Only 19.8 % of the EV energy falls in
+daylight half-hours (analysis notebook).
 
-DSOs can use the service to:
-
-- anticipate peak demand periods
-- prevent transformer overloading
-- plan maintenance interventions
-- identify future infrastructure upgrade needs
-
-### Aggregator Use Cases
-
-Aggregators can use the service to:
-
-- design demand response programs
-- coordinate EV charging schedules
-- participate in flexibility markets
-- optimize controllable demand portfolios
-
-### Energy Community Manager Use Cases
-
-Energy community managers can use the service to:
-
-- maximize renewable self-consumption
-- reduce collective energy costs
-- coordinate community-wide charging strategies
-- engage members in smart energy participation
-
-The service provider supplies:
-
-- historical smart meter data
-- anonymized EV charging records
-- household profiles
-- operational telemetry
-
-Operational responsibility remains with the relevant stakeholders:
-
-- DSOs and aggregators remain responsible for grid management decisions, safety, and regulatory compliance
-- energy community managers remain responsible for member engagement and governance
-
-Operationally, the service supports:
-
-- **on-demand forecast updates via API**
-- **scheduled batch forecasting**
-- **real-time decision support**
-- **longer-term planning scenarios**
-
----
-
-# 2. Problem Statement
-
-The objective is to deliver a **reliable, production-grade forecasting service** that predicts electricity demand in energy communities with explicit consideration of **EV charging behavior**.
-
-The service must support both:
-
-- **aggregate community-level forecasts**
-- **disaggregated forecasts** separating:
-  - household base load
-  - EV charging load
-  - other flexible loads where applicable
-
-The service shall expose an authenticated API for requesting forecasts by:
-
-- forecast horizon
-- spatial resolution
-- disaggregation level
-- scenario configuration
-
-Forecasts must be generated:
-
-- on demand
-- or on a scheduled basis
-
-Response times must be suitable for both:
-
-- operational decision-making
-- planning applications
-
-The forecasting approach combines:
-
-- historical smart meter data
-- EV charging session records
-- household demographic and behavioral profiles
-- weather forecasts
-- electricity tariffs
-- calendar effects
-- local events
-- renewable generation context
-
-Special attention is given to the interaction between:
-
-- EV charging demand
-- local renewable generation (e.g. rooftop solar)
-
-The service should also support **scenario analysis**, such as:
-
-- smart charging strategies
-- tariff changes
-- alternative flexibility participation assumptions
+**Outside this scope** (not implemented in version 1.0): see [§7.2](#72-what-version-10-does-not-do).
 
 ---
 
 # 3. Data Description
 
-## 3.1 Data Requirements & Sources
+## 3.1 Data sources
 
-The service requires access to the following data sources.
+| Source | Use | Access |
+|---|---|---|
+| *Residential Energy Dataset with Electric Vehicles, Photovoltaic Generation and Tariff Variability in Ireland* (Scientific Data 13:834, 2026, [doi:10.1038/s41597-026-07186-3](https://doi.org/10.1038/s41597-026-07186-3)) | Training, evaluation and analysis: four real households | Open, CC BY 4.0, on figshare ([doi:10.6084/m9.figshare.30294478.v7](https://doi.org/10.6084/m9.figshare.30294478.v7)); not bundled here (§7) |
+| Open-Meteo historical archive (ERA5 reanalysis, CC BY 4.0) | Hourly temperature and cloud cover at Dingle (52.14 °N, −10.27 °E), interpolated to 30 minutes | Downloaded on the first run, cached under `Data/weather-cache/` |
+| NREL submission 69, *Uncoordinated PEV charging profiles* (Muratori, 2017, [data.nlr.gov/submissions/69](https://data.nlr.gov/submissions/69), CC BY 4.0) | External validation, and the training data of the open-data twin (`Data/models_open/`): 200 simulated US Midwest homes and the Level-2 charging of their 348 vehicles | Downloaded and MD5-verified by the validation notebook into `Data/external/` |
 
-### A. Smart Meter Data (Private, Internal)
+## 3.2 Inputs read from the Dingle dataset
 
-Historical household-level electricity consumption records at **15-minute resolution**, including:
+| File | Column | Content |
+|---|---|---|
+| `EnergyStreams/id0X_merged_30min*.csv` | `timestamp` | Slot timestamp (UTC) |
+| | `as230_import_kWh`, `as230_export_kWh` | Grid import and export per 30 minutes |
+| | `solar_kWh` | PV generation per 30 minutes |
+| | `battery_charge_kWh`, `battery_discharge_kWh` | Home-battery flows per 30 minutes |
+| | `elec_price` | Tariff at the slot (€/kWh) |
+| | `heatpump_kWh` | Heat-pump consumption, metered from mid-2021 only; used only for the heat-pump share in the analysis notebook, not by the model |
+| `open_meteo_dingle1.csv`, `open_meteo_dingle2.csv` | `date`, `allsky_sum` | Daily all-sky irradiance (Wh/m²); used only by the PV-logger outage rule (§3.3) |
+| `JourneyCharge/idXX_Sorted_Mobility.csv` | `event_type` | `charging` (session) or `journey` |
+| | `start_time`, `end_time` | Plug-in and unplug time of a session, or start and end of a journey (naive timestamps, read as UTC) |
+| | `CHARGING_TIME`, `ENERGY` | Active charging time (hh:mm:ss) and energy delivered (kWh) of a session |
+| | `Distance` | Distance of a journey (km) |
 
-- timestamp
-- anonymized meter ID
-- total consumption (kWh)
-- power demand (kW)
+## 3.3 Derived series and quality rules
 
-Recommended minimum coverage:
+- **Load** = import + PV − export + battery discharge − battery charge, per home and slot.
+- **EV series.** Each session's energy is placed as one block of its active charging time inside its plug-in window,
+  **where the metered load is highest**. Energy the meter cannot host in a slot is moved to spare load elsewhere in the
+  same window; energy that finds no room is dropped and counted (2.3 % of the logged energy). Before this move the meter
+  covers 93.7 % of the session energy (80.5 % if placed at plug-in).
+- **Base load** = load − EV series.
+- **Time zone.** The session logs are read as UTC, which fits the meter better than Irish local time for every home
+  (91.2 % against 93.7 %).
+- **PV-logger outages.** A day with PV ≤ 0.1 kWh while the all-sky irradiance was ≥ 500 Wh/m² is an outage; only that
+  day's daylight half-hours are masked. A missing export at night is taken as 0.
+- **Unlogged charging.** Before a home's mobility log starts, half-hours importing ≥ 3 kWh are masked from base-load
+  training.
 
-- **12 months** to capture seasonal variations
+## 3.4 Model features
 
----
+A forecast row is one home, one issue time and one target slot. Every metered value used lies before the issue time; a
+leakage check changes all later data and verifies that no feature moves. There are **30 features for the base-load
+model and 28 for the EV model**, which has no day-of-year (with under a year of EV history the trees extrapolate it).
 
-### B. EV Charging Session Data (Private, Internal)
+| Group | Features |
+|---|---|
+| Lead | `lead_h` |
+| Calendar (Irish local time) | `slot_sin`, `slot_cos`, `dow`, `is_weekend`, `is_holiday`; base model only: `doy_sin`, `doy_cos` |
+| Lags of base and EV load | `base_` and `ev_` + `lag_24h`, `lag_7d`, `mean_4w` (same slot, previous 4 weeks), `last`, `mean_24h` |
+| Household levels | `base_mean_28d`, `ev_kwh_day_28d`, `ev_kwh_7d` |
+| EV state at the issue time | `hours_since_session`, `km_since_session`, `session_in_progress`, `session_elapsed_h` |
+| Tariff | `price`, `price_rel_day` (the published tariff at the target slot; dynamic days are assumed published day-ahead) |
+| Weather | `temperature_c`, `heating_degree_h` (below 15.5 °C), `cloud_cover_pct` |
 
-Historical EV charging session records from EVSE units, including:
+The model card in [`Data/models/README.md`](Data/models/README.md) defines each feature.
 
-- timestamp
-- charging location identifier
-- anonymized vehicle ID
-- energy consumed (kWh)
-- charging duration
-- charging mode
-
-Session records should be linkable to smart meter data where applicable.
-
----
-
-### C. Household Profile Data (Anonymized, Internal)
-
-Pseudonymized household characteristics that influence consumption patterns, such as:
-
-- number of occupants
-- dwelling type
-- rooftop solar presence
-- EV ownership
-- heating/cooling systems
-- participation in demand response programs
-
----
-
-### D. Weather Forecast Data (Public APIs)
-
-Meteorological variables including:
-
-- temperature
-- solar irradiance
-- cloud cover
-- precipitation
-- wind speed
-
-Typical sources may include:
-
-- Open Meteo
-- other public weather APIs
-
----
-
-### E. Tariff and Pricing Data (Internal or Public)
-
-Tariff-related information including:
-
-- time-of-use pricing
-- dynamic pricing
-- real-time price signals
-- feed-in tariffs
-
-Tariff data influences both EV charging behavior and household demand patterns.
-
----
-
-### F. Local Renewable Generation Data (Internal)
-
-Historical and forecasted generation profiles from:
-
-- community-owned PV
-- household rooftop solar
-
-This enables analysis of:
-
-- self-consumption opportunities
-- renewable-demand overlap
-- smart charging alignment with local generation
-
----
-
-## 3.2 Data Dictionary – Smart Meter Consumption Records
-
-| Variable | Variable name | Type | Measurement unit | Description | Allowed values / Examples |
-|---|---|---|---|---|---|
-| Date | `date` | Date | YYYY-MM-DD | Date of measurement | 2024-01-15 |
-| Timestamp | `timestamp` | Timestamp | YYYY-MM-DD HH:MM:SS | Measurement timestamp | 2024-01-15 08:30:00 |
-| Meter ID | `meter_id` | String | - | Anonymized household meter identifier | MTR_H042A |
-| Energy Consumed | `energy_kwh` | Numeric | kWh | Total energy consumption in interval | 0.85 |
-| Average Power | `avg_power_kw` | Numeric | kW | Average power demand over interval | 3.4 |
-| Peak Power | `peak_power_kw` | Numeric | kW | Peak instantaneous power during interval | 5.2 |
-| Household Type | `household_type` | Categorical | - | Dwelling classification | House / Apartment / Townhouse |
-| Number of Occupants | `occupants` | Numeric | - | Number of residents | 2 / 3 / 4 |
-| Has Solar PV | `has_solar` | Boolean | - | Rooftop solar installation present | True / False |
-| Has EV | `has_ev` | Boolean | - | Electric vehicle ownership | True / False |
-| Heating System | `heating_type` | Categorical | - | Primary heating system | Heat Pump / Gas / Electric |
-| Tariff Type | `tariff_type` | Categorical | - | Electricity pricing scheme | Flat / Time-of-Use / Dynamic |
-
----
-
-## 3.3 Data Dictionary – EV Charging Session Records
-
-| Variable | Variable name | Type | Measurement unit | Description | Allowed values / Examples |
-|---|---|---|---|---|---|
-| Timestamp Start | `timestamp_start` | Timestamp | YYYY-MM-DD HH:MM:SS | Charging session start time | 2024-01-15 18:30:00 |
-| Timestamp End | `timestamp_end` | Timestamp | YYYY-MM-DD HH:MM:SS | Charging session end time | 2024-01-15 23:45:00 |
-| Vehicle ID | `vehicle_id` | String | - | Anonymized vehicle identifier | VEH_C7D2E1 |
-| Charging Point ID | `charging_point_id` | String | - | EVSE location identifier | CP_HOME_042 / CP_COMM_05 |
-| Energy Consumed | `energy_kwh` | Numeric | kWh | Total energy delivered | 32.5 |
-| Charging Duration | `duration_minutes` | Numeric | minutes | Total session duration | 315 |
-| Average Power | `avg_power_kw` | Numeric | kW | Average charging power | 6.2 |
-| Charging Mode | `charging_mode` | Categorical | - | Charging type | AC Slow / AC Fast / DC Fast |
-| Location Type | `location_type` | Categorical | - | Charging location | Home / Community Shared / Public |
-| State of Charge Initial | `soc_initial` | Numeric | % | Battery state at session start | 30 |
-| State of Charge Final | `soc_final` | Numeric | % | Battery state at session end | 85 |
-| Smart Charging Active | `smart_charging` | Boolean | - | Participated in smart charging program | True / False |
-
----
-
-## 3.4 Data Dictionary – Contextual Variables
-
-| Variable | Variable name | Type | Measurement unit | Description | Allowed values / Examples |
-|---|---|---|---|---|---|
-| Temperature | `temperature` | Numeric | °C | Ambient air temperature | 18.5 |
-| Solar Irradiance | `solar_irradiance` | Numeric | W/m² | Global horizontal irradiance | 650 |
-| Cloud Cover | `cloud_cover` | Numeric | % | Percentage of sky covered by clouds | 35 |
-| Precipitation | `precipitation` | Numeric | mm/h | Rainfall intensity | 0.0 |
-| Wind Speed | `wind_speed` | Numeric | m/s | Wind speed | 4.1 |
-| Hour of Day | `hour` | Numeric | - | Hour of day | 19 |
-| Day of Week | `day_of_week` | Categorical | - | Day of the week | Monday / ... / Sunday |
-| Is Weekend | `is_weekend` | Boolean | - | Weekend indicator | True / False |
-| Is Holiday | `is_holiday` | Boolean | - | Public holiday indicator | True / False |
-| Electricity Price | `electricity_price` | Numeric | €/kWh | Current tariff rate | 0.25 / 0.15 / 0.35 |
-| Tariff Period | `tariff_period` | Categorical | - | Pricing period | Peak / Off-Peak / Shoulder |
-| Local Solar Generation | `solar_generation_kwh` | Numeric | kWh | Community solar output in interval | 45.2 |
-
----
-
-## 3.5 Data Availability & Format
+## 3.5 Data availability & format
 
 | Parameter | Description |
 |---|---|
-| **Data formats** | JSON, CSV; accessible via REST APIs or batch upload |
-| **Streaming support** | Real-time streams via MQTT or similar protocols |
-| **Smart meter resolution** | 15-minute intervals |
-| **EV charging data resolution** | Event-level session records |
-| **Contextual data resolution** | 15-minute to 1-hour intervals |
-| **Estimated community size** | 50–500 households |
-| **Estimated smart meter volume** | 200,000–2,000,000 readings per month |
-| **Estimated EV charging volume** | 1,000–10,000 sessions per month |
-| **Documentation** | Metadata dictionaries, schemas, field definitions, quality indicators, governance policies |
+| **Dingle data** | 4 homes, 2019-01-01 to 2022-02-02 (54,144 half-hours), 738 charging sessions (19,626 kWh) and 18,603 journeys from the mobility logs (February 2021 to January 2022); CSV |
+| **Resolution** | 30-minute streams; session and journey events; hourly weather interpolated to 30 minutes |
+| **Open validation data** | 200 simulated homes, 348 vehicles, 10-minute steps for 2010, aggregated to 30 minutes; Excel workbooks |
+| **Published models** | XGBoost JSON files, `model_config.json`, a small CSV sample (§6); the same for the open-data twin |
 
 ---
 
-# 4. Analytics, Scope & Update Frequency
+# 4. Forecast Scope & Output Package
 
-## Temporal Scope
+## Temporal scope
 
-Forecasts support multiple time horizons:
-
-| Horizon | Range |
+| Item | Version 1.0 |
 |---|---|
-| Intraday | Next 6–12 hours |
-| Day-ahead | Next 24–48 hours |
-| Week-ahead | Up to 7 days |
+| Leads | 0.5 h to 24 h |
+| Resolution | 30 minutes or 60 minutes |
+| Issue times | Any time, floored to the slot start. The evaluation issues every hour |
 
-Outputs may be generated at:
+## Spatial scope
 
-- **15-minute resolution**
-- **1-hour resolution**
+- **household level**: one of the four homes
+- **community level**: the four homes together
 
-depending on operational requirements and market settlement periods.
+Transformer-level groups of 20, 50 and 100 homes are evaluated only on the simulated NREL homes (validation notebook).
 
----
+## How a forecast is produced
 
-## Spatial Scope
+`forecast_package()` in [`EV_Demand_Forecasting_Model.ipynb`](EV_Demand_Forecasting_Model.ipynb) §8 returns one forecast
+package for an issue time. Its parameters are `issue_time`, `horizon_hours` (up to 24), `level` (`community` or
+`household`) with `household`, `resolution` (30 or 60), `strategy` (`baseline`, `smart_tariff`, `pv_aligned`),
+`participation` and `tariff` (`observed`, `flat`, `two_band`). It depends on that notebook's state and is not a packaged
+library or an API. Nothing depends on the wall clock, so equal requests give equal packages. There is no scheduler.
 
-Forecasts are available at multiple spatial levels:
+## Forecast output package
 
-- **household level**
-- **transformer / neighborhood level**
-- **community-wide level**
-
-Typical transformer-level aggregation may cover:
-
-- **20–100 households**
-
----
-
-## Update Frequency
-
-Forecasts can be generated:
-
-- on demand via API
-- on a scheduled basis
-  - hourly
-  - every 6 hours
-  - daily
-
-The service supports both:
-
-- real-time operational use
-- batch processing for planning scenarios
-
----
-
-## Forecast Output Package
-
-Each forecast request returns a structured output package including:
-
-- **issue time and validity window**
-- aggregate demand forecast
-- disaggregated demand forecast
-- peak demand predictions
-- self-consumption metrics
-- uncertainty quantification
-- traceability metadata
-
-### Aggregate Demand Forecast
-
-A time series of predicted total electricity consumption at the requested:
-
-- spatial resolution
-- temporal granularity
-
-Units may be provided in:
-
-- kWh
-- kW
-
-### Disaggregated Demand Forecast
-
-Breakdown of total demand into components such as:
-
-- household base load
-- EV charging load
-- heat pump load
-- other flexible loads where applicable
-
-### Peak Demand Predictions
-
-Includes:
-
-- forecasted peak magnitude
-- peak timing
-
-This supports grid planning and infrastructure management.
-
-### Self-Consumption Metrics
-
-Predicted interaction between local renewable generation and demand, including:
-
-- self-consumption rate
-- grid import volumes
-- grid export volumes
-
-### Uncertainty Quantification
-
-Confidence or prediction intervals for key forecast outputs to enable **risk-aware decision-making**.
-
-### Traceability Metadata
-
-Includes:
-
-- forecast ID
-- model version
-- input data sources
-- scenario assumptions
-  - baseline
-  - smart charging scenario
-  - tariff scenario
-
----
-
-# 5. Evaluation Protocols & Metrics
-
-The evaluation verifies that the service:
-
-- operates reliably
-- delivers accurate forecasts across time horizons
-- performs across multiple spatial resolutions
-- meets agreed operational standards
-
----
-
-## 5.1 Forecasting Protocol
-
-The service shall generate forecasts:
-
-- on demand or on schedule
-- for horizons from **6 hours to 7 days ahead**
-
-Only information available at or before the **issue time** may be used. This includes:
-
-- historical smart meter data
-- completed EV charging sessions
-- weather forecasts valid for the forecast period
-- known tariff schedules
-
-Forecast outputs shall:
-
-- align to standard settlement periods
-- include unique identifiers
-- include minimal traceability fields
-- behave deterministically under repeated requests with the same inputs
-
-Required traceability fields include:
-
-- model version
-- data sources
-- scenario tags
-
----
-
-## 5.2 Data Gaps and Exceptions
-
-Handling rules include:
-
-- missing, invalid, or flagged smart meter readings shall be identified
-- excluded data shall not distort evaluation metrics
-- imputation methods may be used for minor gaps but must be documented
-
-Example gap-handling methods:
-
-- linear interpolation
-- seasonal averaging
-
-Households or time periods with insufficient recent data shall be flagged.
-
-The service shall return a structured response indicating:
-
-- degraded confidence
-- partial unavailability
-- fallback behavior where relevant
-
-Abnormal events that fundamentally alter consumption patterns may be:
-
-- excluded from standard evaluation
-- or analyzed separately
-
-Examples:
-
-- grid outages
-- natural disasters
-- extreme weather events
-
----
-
-## 5.3 Service Evaluation Metrics & KPIs
-
-### Forecast Accuracy Metrics
-
-#### Mean Absolute Error (MAE)
-
-Mean absolute error of forecasted demand versus actual measured consumption, reported separately for:
-
-- aggregate demand
-- EV charging component
-
-#### Root Mean Squared Error (RMSE)
-
-Root mean squared error of forecasted demand versus actual consumption, emphasizing larger deviations.
-
-Reported for:
-
-- aggregate forecasts
-- disaggregated forecasts
-
-#### Peak Demand Prediction Accuracy
-
-Measures:
-
-- peak timing accuracy (e.g. within ±1 hour)
-- peak magnitude error
-
-This is critical for:
-
-- grid planning
-- transformer risk management
-- capacity planning
-
-#### Self-Consumption Forecast Error
-
-Accuracy of predicted:
-
-- self-consumption rate
-- grid import volumes
-- grid export volumes
-
-This supports renewable integration and economic optimization.
-
-#### Forecast Skill Score
-
-Relative improvement over naive baselines such as:
-
-- persistence model
-- seasonal average
-
-This demonstrates the added value of AI-driven forecasting.
-
----
-
-### Service Performance Metrics
-
-| KPI | Target / Description |
+| Field | Content |
 |---|---|
-| **Forecast latency** | < 10 seconds for intraday/day-ahead forecasts |
-| **Week-ahead latency** | < 60 seconds |
-| **API availability / uptime** | > 99.5% uptime for operational service |
+| `issue_time`, `valid_to`, `resolution_minutes`, `level`, `households` | Issue time and validity window of the forecast |
+| `series` | Per interval: `total`, `base` and `ev`, each with `expected`, `p10` and `p90` (kWh per slot); `pv_kwh`; expected `import_kwh` and `export_kwh` |
+| `peaks` | Per UTC day of the window: timestamp of the largest expected half-hour, its `expected_kwh`, and `p90_kwh` (the highest P90 value among that day's slots) |
+| `self_consumption` | PV, self-consumed, import and export energy of the window and the self-consumption `rate` |
+| `scenario` | Strategy, participation and tariff; EV energy and cost with the scenario and in the baseline; peak with the scenario and in the baseline |
+| `data_quality` | `status` (`ok`, `degraded` or `insufficient_history`) and `warnings` |
+| `traceability` | `forecast_id`, `model` (algorithm and version) and `inputs` (data sources) |
+
+**Aggregate and disaggregated demand.** `total` is base load plus EV charging; the community series is the sum of the
+homes.
+
+**Peak demand.** The daily peak is the largest expected half-hour of the day in the window; `p90_kwh` is the value to use
+for risk. The expected peak is under-forecast by construction (§7.1).
+
+**Self-consumption.** The PV forecast of a home is the mean of the same slot over the previous 7 days. Import, export and
+self-consumption are averaged over the household demand distribution (the band table's residual quantiles centred on the
+expected value), because netting the expected demand alone overstates self-consumption (Jensen's inequality).
+
+**Uncertainty.** P10/P90 is the prediction plus residual quantiles from 8 weeks the model did not train on
+(split-conformal), by series, level, lead block, resolution and prediction size, so a slot where charging is likely gets
+a wide band and a quiet slot a narrow one.
 
 ---
 
-# 6. Deliverables & Submissions
+# 5. Evaluation Protocol & Metrics
 
-The service provider shall deliver:
+## 5.1 Forecasting protocol
 
-- three lifecycle-aligned reports
-- technical documentation
-- deployment artifacts
-- security and handover documentation
+- **Walk-forward evaluation.** Monthly expanding folds, May 2021 to January 2022: each month is forecast by models
+  trained on everything before it, issued every hour for every lead up to 24 h, scored at 30 and 60 minutes, per
+  household and for the community. Daily energy, daily peaks and monthly self-consumption use the windows issued at
+  00:00 UTC; the smart-charging scenarios use the windows issued at 12:00 UTC.
+- **Issue-time information only.** Metered series, sessions and journeys before the issue time; the calendar, the
+  published tariff and the weather for the target slot. The weather is the ERA5 reanalysis used as a *perfect forecast*,
+  because archived forecasts do not reach back to 2021 at this site.
+- **References, all available at the issue time:** persistence (same slot yesterday), seasonal-naive (same slot last
+  week), the 4-week same-slot mean and the 28-day trailing mean. The 4-week mean is the strongest.
+- **Determinism.** A repeated request gives an identical package, with the same `forecast_id`.
 
----
+## 5.2 Data gaps and exceptions
 
-## 6.1 Deliverable Reports
+- Slots with a missing observed or forecast value are not scored.
+- PV-logger outages, night-time export gaps and unlogged charging are handled by the rules in §3.3.
+- A home with under 28 days of history at the issue time gets the 4-week same-slot mean and the status
+  `insufficient_history`.
+- A package gets the status `degraded` with a warning when a home has meter readings for under 80 % of the last 24 h, or
+  a PV-logger outage in the last 24 h.
+- Gaps are masked, not imputed: there is no interpolation or seasonal averaging.
 
-### 1️⃣ Pre-Service Deliverable – Service Design & Setup Report
+## 5.3 Metrics & acceptance targets
 
-Submitted prior to service start, this report documents:
+**Accuracy.** MAE, RMSE, bias, normalised MAE and the Winkler interval score, for total demand, base load and EV
+charging, per household and for the community, overall and by lead block (0–6 h, 6–12 h, 12–24 h). Skill is the change
+in MAE and RMSE against each reference.
 
-- service architecture
-- data integration pipelines
-- model selection rationale
-- feature engineering approach
-- deployment plan
-- preliminary testing results
-- baseline performance benchmarks
-- risk mitigation strategies
+**Daily metrics (community).** Daily energy nMAE, peak timing within ±1 h, peak-size MAE and bias, and how often the P90
+peak covers the actual peak.
 
-It may also include results on:
+**Interval quality.** Coverage of the P10–P90 band.
 
-- synthetic datasets
-- open datasets
-- pilot test environments
+**Self-consumption.** Monthly error of the self-consumption rate (percentage points) and of the import volume.
 
----
+**Acceptance targets** (defined in the model notebook §6; the full results are in [§7.1](#71-results-external-validation-and-known-limitations)):
 
-### 2️⃣ Intermediate Deliverable – Interim Performance & Operations Report
+| # | Target | Result | |
+|---|---|---|---|
+| A1 | Community total MAE ≥ 15 % below seasonal-naive; daily energy nMAE < 25 % | 23.2 % below; 20.2 % | Met |
+| A2 | Household total MAE ≥ 10 % below seasonal-naive for every home | lowest home (id02) 7.2 % below | Missed |
+| A3 | P10–P90 coverage 80 ± 5 % (community and household) | community 78.9 %, household 79.1 % | Met |
+| A4 | Daily peak timing within ±1 h on ≥ 40 % of days; peak-size MAE < 2.2 kWh per slot | 29.3 % of days; 2.27 | Missed |
+| A5 | Community EV RMSE below the best no-model reference | 1.975 against 2.123 | Met |
+| A6 | Monthly self-consumption-rate error < 10 pp (months with valid PV) | max 15.4 pp (6 of 9 months within) | Missed |
 
-Submitted at the agreed midpoint, this report provides:
-
-- operational insights
-- initial KPI results
-- integration findings with private datasets
-- results from co-creation testing with pilot energy communities
-- identified performance issues
-- data quality challenges
-- corrective actions or model improvements
-
----
-
-### 3️⃣ Final Deliverable – Final Evaluation & Recommendations Report
-
-Submitted at the end of the service period, this report presents:
-
-- comprehensive KPI results
-- evaluation across all supported horizons
-- lessons learned
-- scalability analysis
-- recommendations for future enhancements
-
-It may also include case studies demonstrating value such as:
-
-- peak load reduction
-- self-consumption improvement
-- EV charging coordination gains
-
-Guidance for replication across additional TEF nodes should also be included.
+**Run time.** In the stored run of the model notebook, a 24 h community package took 33 ms and a repeat was identical.
+Longer horizons are not produced, and availability is not measured because nothing is running as a service.
 
 ---
 
-## 6.2 Technical Specifications & Submissions
+# 6. Deliverables of this Repository
 
-### Service Interface Documentation
+## 6.1 Contents
 
-Complete API documentation should include:
+- three notebooks (analysis, model, external validation) and [`Technical Description.md`](Technical%20Description.md);
+- the Hugging Face package in `Data/models/`: the two XGBoost models (`demand_base.json`, `demand_ev.json`),
+  `model_config.json`, `metrics.json`, `benchmark.json`, the model card, `example.py` with `example_features.csv`, a pinned
+  `requirements.txt` and the `LICENSE`;
+- the open-data twin in `Data/models_open/`, a second Hugging Face package with the same files except `benchmark.json`,
+  built by the validation notebook from open data only;
+- the pinned root `requirements.txt`.
 
-- endpoints
-- request/response schemas
-- authentication methods
-- rate limits
-- error handling
-- example use cases
+`example.py` loads the models and ready-made feature rows of two simulated NREL homes and predicts their expected demand
+with a P10–P90 band. It does not build features from raw data. For the deployed models the sample is out of domain, so
+it shows how to run them, not how accurate they are; for the open-data twin the same homes are unseen but in domain.
 
-Supported options should cover:
+## 6.2 Configuration, versioning and retraining
 
-- forecast horizons
-- spatial resolutions
-- scenario types
+`model_config.json` records the model version (1.0.0), the algorithm and hyperparameters, the feature order of each model,
+the band table, the preprocessing rules, the training windows, the library versions and a data fingerprint. Retraining
+means re-running `EV_Demand_Forecasting_Model.ipynb` on new data: it refits both models, recalibrates the bands and
+re-exports `Data/models/` (§9 of the notebook). Monitoring and drift detection are not automated.
 
-Authentication examples may include:
+## 6.3 Data protection
 
-- API keys
-- OAuth2
-
----
-
-### Deployment Artifacts
-
-The service may be deployed using a **FastAPI backend** with a Python ML stack such as:
-
-- scikit-learn
-- PyTorch
-- TensorFlow
-- similar frameworks
-
-Deployment may include:
-
-- Docker containers
-- portable runtime environments
-- cloud or cluster integration pathways
-
-The provider should specify computational requirements, for example:
-
-- CPU/GPU needs
-- RAM requirements
-- storage requirements
-- expected runtime footprint
-
-Integration pathways with environments such as:
-
-- LIST cluster
-- AWS cloud infrastructure
-
-should be documented where applicable.
-
-Support for **federated learning architectures** should also be documented if relevant.
+The Dingle data is openly available on figshare (CC BY 4.0) but not bundled here: `Data/` is git-ignored except
+`Data/models/` and `Data/models_open/`. Its household identifiers are pseudonymous; do not attempt re-identification. The package in `Data/models/` holds the trained models, the band tables, aggregate label statistics
+and checksums, and an open NREL sample; it contains no Dingle records. `Data/models_open/` is built from open data only
+(NREL submission 69, CC BY 4.0).
 
 ---
 
-### Configuration, Versioning & Handover
+# 7. Implementation in this Repository (version 1.0)
 
-Documentation shall cover:
+| Path | Content |
+| ---- | ------- |
+| [`EV_Demand_Analysis.ipynb`](EV_Demand_Analysis.ipynb) | Analysis and research record: data quality and PV-logger outages, the session time zone, the EV series derived from the session logs, base load and EV charging, what the EVs did to demand (2019–2020 against the EV year), EV charging against local PV, the no-model references to beat |
+| [`EV_Demand_Forecasting_Model.ipynb`](EV_Demand_Forecasting_Model.ipynb) | The model: issue-time features → algorithm selection → walk-forward evaluation and acceptance targets → smart-charging scenarios → one forecast package → export and the Hugging Face package |
+| [`EV_Demand_External_Validation.ipynb`](EV_Demand_External_Validation.ipynb) | Validation on open data (200 simulated homes with EV charging, NREL): base/EV separation against the true split, transformer scale, the Dingle model zero-shot, the open sample of the package, and the open-data twin `Data/models_open/` — see [§7.1](#71-results-external-validation-and-known-limitations) |
+| [`Technical Description.md`](Technical%20Description.md) | What was built, the algorithm selection and the results |
+| `Data/models/` | The Hugging Face package: the two XGBoost models (portable JSON), `model_config.json` (feature order, band table, rules, data fingerprint), model card, `example.py` + `example_features.csv` (a short run-the-models script and a small open sample), pinned `requirements.txt`, `LICENSE`, `metrics.json` and the algorithm bake-off `benchmark.json` — for Hugging Face as [`EnerTEF/EV-Service3-EV-Driven-Demand-Forecasting-in-Energy-Communities`](https://huggingface.co/EnerTEF/EV-Service3-EV-Driven-Demand-Forecasting-in-Energy-Communities) (upload is opt-in, `EV_Demand_Forecasting_Model.ipynb` §10) |
+| `Data/models_open/` | The open-data twin: the same two models trained on 100 simulated NREL homes, with its own `model_config.json`, `metrics.json`, model card, `example.py` + `example_features.csv` (two homes it did not see), pinned `requirements.txt` and `LICENSE` — for Hugging Face as `EnerTEF/EV-Service3-EV-Driven-Demand-Forecasting-NREL-Simulated-Homes` (upload is opt-in, `EV_Demand_External_Validation.ipynb` §8) |
+| `requirements.txt` | Python dependencies (pinned, see Quickstart) |
 
-- configuration parameters
-- model hyperparameters
-- preprocessing steps
-- feature selection logic
-- model versioning scheme
-- handover procedures to operational teams
+**Data:** the model and analysis notebooks use the *Residential Energy Dataset with Electric Vehicles, Photovoltaic
+Generation and Tariff Variability in Ireland* (Scientific Data 13:834, 2026,
+[doi:10.1038/s41597-026-07186-3](https://doi.org/10.1038/s41597-026-07186-3)). It describes four real households and is
+openly available on figshare under CC BY 4.0
+([doi:10.6084/m9.figshare.30294478.v7](https://doi.org/10.6084/m9.figshare.30294478.v7)) but not bundled here: copy
+`EnergyStreams/`, `JourneyCharge/` and `open_meteo_dingle*.csv` from figshare's `Scientific Data/Dataset/` folder
+into `Data/` (git-ignored; skip `RawData/`, which duplicates `EnergyStreams/`), or set `DINGLE_DATASET_ROOT` to
+that folder. Hourly weather comes from the
+Open-Meteo historical archive (ERA5, CC BY 4.0), cached under `Data/weather-cache/`. The validation notebook needs
+none of the Dingle data: it downloads NREL submission 69 (CC BY 4.0, about 125 MB, MD5-verified) into
+`Data/external/` and builds `Data/models_open/` from it.
 
-It should also include instructions for:
+**What it forecasts.** Household and community electricity demand **split into household base load and EV
+charging**, for every lead from 30 minutes to 24 hours at 30- or 60-minute resolution, with P10/P90 bands, daily peaks,
+self-consumption indicators and smart-charging scenarios (§4).
 
-- retraining models
-- updating models with new data
-- monitoring forecast performance
-- detecting model drift
+**Quickstart**
 
----
+```bash
+py -3.11 -m venv C:\venvs\s3          # Python 3.11; on Windows keep the venv path short (see below)
+C:\venvs\s3\Scripts\activate          # macOS / Linux: python3.11 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+jupyter lab                           # open a notebook and run all cells from the repository root
+```
 
-### Security & Data Protection Documentation
+The libraries are pinned to the reference run (Python 3.11.9 · numpy 1.26.4 · pandas 2.2.3 · scikit-learn 1.5.2 ·
+lightgbm 4.5.0 · xgboost 2.1.3 · matplotlib 3.9.2). The published models are XGBoost JSON files, a portable format that
+newer XGBoost releases also load; the pins make the notebooks reproduce the published numbers exactly. On Windows,
+JupyterLab's files exceed the 260-character path limit inside a repository with this long name: create the virtual
+environment at a short path (as above) or enable long paths. Runtime: the model notebook about 80 minutes (almost all
+of it the scikit-learn fits of the bake-off), the analysis notebook a few minutes, the validation notebook about five
+minutes on the first run.
 
-Documentation shall describe:
+## 7.1 Results, external validation and known limitations
 
-- data handling practices
-- access control mechanisms
-- encryption in transit
-- encryption at rest
-- anonymization and pseudonymization procedures
-- data retention policies
-- procedures for handling data subject access requests
+| Question | Result |
+|---|---|
+| **Which algorithm?** scikit-learn GBR vs LightGBM vs XGBoost, same rows and capacity, 3 seeds, 2 folds, rule fixed before the run | **XGBoost.** GBR scored lowest (community RMSE 2.157 kWh per half-hour) but XGBoost (2.175) is within seed noise of it, and the pre-agreed tie-break prefers its portable model files (LightGBM 2.207, outside seed noise). The data, not the algorithm, is the limit. |
+| **How good is the forecast?** Walk-forward May 2021 → Jan 2022, every lead up to 24 h | Against the strongest no-model reference, the 4-week same-slot mean: community demand −6.3 % MAE and −9.1 % RMSE, base load −10.9 % MAE. Against seasonal-naive (a weak yardstick) −23.2 %. Daily energy is no better than a 28-day average (20.2 % vs 19.7 % nMAE), an aggregation effect. P10–P90 coverage 78.9 % (community) and 79.1 % (household). |
+| **Acceptance targets** (§5.3) | Met: A1 (≥ 15 % below seasonal-naive; daily energy nMAE < 25 %), A3 (coverage 80 ± 5 %), A5 (EV RMSE below every reference). Missed: A2 (id02, the heaviest EV user, 7.2 % below seasonal-naive against 10 %), A4 (peak timing within ±1 h on 29.3 % of days against 40 %; peak-size MAE 2.27 against 2.2 kWh, better than every reference), A6 (worst monthly self-consumption error 15.4 pp against 10; 6 of 9 months within). |
+| **What did the EVs do to demand?** (analysis notebook) | EV charging is 20–45 % of each home's demand. Against 2019–2020, the mean daily community peak rose from 4.74 to 8.32 kWh per half-hour and the share of daily peaks in the cheap night band (00:00–08:00 UTC) from 9 % to 59 %. Only 19.8 % of the EV energy falls in daylight half-hours. |
+| **Can the method separate base load from EV charging when the truth is known?** 200 simulated NREL homes (true split known), refitted on 100, tested on 100 others | Yes: household error against the 4-week mean −10.0 % (total, MAE), −11.2 % (base), −10.4 % (EV, RMSE). Labels derived from session logs and the meter, the Dingle way, cost the EV model nothing measurable (−0.1 % RMSE). |
+| **Does it hold at transformer and community scale?** Groups of 20, 50 and 100 of the unseen homes | The normalised error of total demand falls from 68 % (one home) to 18 % (20), 13 % (50) and 10 % (100); the lead over the 4-week mean holds at about 9–10 % RMSE at every size. |
+| **Does the Dingle model transfer?** Zero-shot on the 100 NREL homes | **No.** Household nMAE 130 % against 67 % for the 4-week mean (other country, decade and tariff; no weather or driving data). The method transfers when refitted; the Dingle model does not. |
+| **Is there a model anyone can rebuild?** The refitted models published as `Data/models_open/`, open data only | Yes, as a reference for simulated homes. On the 100 unseen homes the household total error is −8.8 % (MAE) and −6.8 % (RMSE) against the strongest reference, the 28-day mean. P10–P90 coverage is 83.0 % per household and 88.0 % for the 100-home group (too wide). On its sample, two of those homes, its MAE is 0.365 against 0.593 for seasonal-naive. It cannot use tariff, weather or driving data, which this data lacks. |
+| **What is smart charging worth?** All EV energy re-placed, observed tariff, 276 forecast windows | EV charging cost −26 % (cheapest slots) and −25 % (PV first), but the community peak **rises by about 34 %** in 87 % of windows: every home moves to the same cheap night slots (a rebound peak). |
 
-Security expectations may include:
+**Known limitations**
 
-- TLS for data in transit
-- AES-256 or equivalent for data at rest
+- **Four households only.** Household half-hours are close to the noise floor; transformer and community scale is
+  shown on simulated open data, not on real EU homes.
+- **The EV series is derived**, not metered: placed where the meter shows the load inside each plug-in window
+  (2.3 % of the logged energy could not be placed).
+- **Peaks are under-forecast by construction**: the forecast is an expected value, smoother than reality (about
+  −2 kWh per half-hour on the daily peak). Use the P90 peak for risk.
+- **Six months of EV history is too few**: the bake-off's first fold, trained on February–July 2021, over-forecast
+  autumn charging; with nine months the bias disappears.
+- **Weather** in the backtests is ERA5 reanalysis used as a perfect forecast; live use needs a weather forecast.
+- **The PV forecast** behind the self-consumption indicators is the mean of the same slot over the previous 7 days; it
+  does not use the weather.
+- **Public holidays** are a fixed list of Irish holidays from 2019 to January 2022.
+- **Mobility-log gaps** (no journeys logged for id01 in Aug–Sep 2021 and id02 in Aug 2021) make "km since the last
+  session" read 0 there.
+- **No demonstrated transfer** of the Dingle model to other homes (see the table).
 
-Compliance considerations include:
+## 7.2 What version 1.0 does not do
 
-- GDPR
-- ePrivacy Directive
-- other applicable data protection regulations
+- **No running service.** No API, authentication, rate limits, scheduler, batch upload, MQTT or other streaming input,
+  container image, or cloud or cluster deployment. The forecast package is built by `forecast_package()` inside the
+  model notebook; the Hugging Face package contains the models, not that function.
+- **No horizon beyond 24 h** (no 24–48 h or week-ahead forecast) and **no 15-minute resolution**.
+- **No transformer-level output.** Only household and community forecasts; transformer-sized groups are evaluated on
+  simulated data only.
+- **Only two components: base load and EV charging.** Heat-pump and other flexible loads are part of base load.
+- **Inputs not used:** household profile or demographic data, local events, weather forecasts (ERA5 reanalysis stands in),
+  and solar irradiance, wind or precipitation as model features.
+- **Not measured:** week-ahead latency and service availability.
+- **No control or market functions:** the scenarios re-place expected EV energy; nothing schedules chargers, optimises a
+  portfolio or bids in a flexibility market.
+- **Not provided:** lifecycle reports, API documentation, security or data-retention documentation, automated drift
+  monitoring, federated learning.

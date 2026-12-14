@@ -1,0 +1,17 @@
+# Service 3 — EV-Driven Demand Forecasting in Energy Communities
+# (EV_Demand_Analysis.ipynb, EV_Demand_Forecasting_Model.ipynb, EV_Demand_External_Validation.ipynb)
+#
+# Pinned to the reference run (Python 3.11.9; Data/models/model_config.json records the versions). The served models
+# are XGBoost JSON files, which also load on newer XGBoost releases; the pins make the notebooks reproduce the
+# published numbers exactly. Python 3.11 is tested; these pins have no wheels for Python 3.13.
+numpy==1.26.4
+pandas==2.2.3
+matplotlib==3.9.2
+scikit-learn==1.5.2
+lightgbm==4.5.0
+xgboost==2.1.3
+jupyterlab>=4
+# Only for EV_Demand_External_Validation.ipynb: the open NREL profiles are Excel workbooks.
+openpyxl==3.1.5
+# Only for publishing Data/models/ to Hugging Face (EV_Demand_Forecasting_Model.ipynb, last section):
+huggingface_hub>=0.30
